@@ -30,6 +30,7 @@ export const authOptions: NextAuthOptions = {
   callbacks: {
     session: ({ session, token }) => {
       session.user.id = Number(token.sub);
+      session.user.name = token.name as string;
       return session;
     },
   },

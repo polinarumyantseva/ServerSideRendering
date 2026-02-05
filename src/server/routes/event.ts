@@ -1,7 +1,9 @@
-import { CreateEventSchema, JoinEventSchema } from '@/shared/api';
+import { CreateEventSchema, JoinEventSchema, UpdateEventSchema } from '@/shared/api';
+import { dateToUTC } from '@/shared/utils/date';
 import { prisma } from '../db';
 import { isAuth, procedure, router } from '../trpc';
 import { z } from 'zod';
+import { TRPCError } from '@trpc/server';
 
 export const eventRouter = router({
 	findMany: procedure.query(async ({ ctx: { user } }) => {
@@ -23,13 +25,15 @@ export const eventRouter = router({
 			})
 		)
 		.use(isAuth)
-		.query(({ input }) => {
-			return prisma.event.findUnique({
+		.query(async ({ input, ctx: { user } }) => {
+			const event = await prisma.event.findUnique({
 				where: input,
 				select: {
+					id: true,
 					title: true,
 					description: true,
 					date: true,
+					authorId: true,
 					participations: {
 						select: {
 							user: {
@@ -41,6 +45,17 @@ export const eventRouter = router({
 					},
 				},
 			});
+
+			if (!event) {
+				return null;
+			}
+
+			const { authorId, ...rest } = event;
+
+			return {
+				...rest,
+				isOwner: user?.id === authorId,
+			};
 		}),
 	create: procedure
 		.input(CreateEventSchema)
@@ -49,7 +64,9 @@ export const eventRouter = router({
 			return prisma.event.create({
 				data: {
 					authorId: user.id,
-					...input,
+					title: input.title,
+					description: input.description,
+					date: dateToUTC(input.date),
 				},
 			});
 		}),
@@ -72,6 +89,30 @@ export const eventRouter = router({
 				where: {
 					eventId: input.id,
 					userId: user.id,
+				},
+			});
+		}),
+	update: procedure
+		.input(UpdateEventSchema)
+		.use(isAuth)
+		.mutation(async ({ input: { id, ...data }, ctx: { user } }) => {
+			const event = await prisma.event.findUnique({
+				where: { id },
+				select: {
+					authorId: true,
+				},
+			});
+
+			if (!event || event.authorId !== user.id) {
+				throw new TRPCError({ code: 'FORBIDDEN' });
+			}
+
+			return prisma.event.update({
+				where: { id },
+				data: {
+					title: data.title,
+					description: data.description,
+					date: dateToUTC(data.date),
 				},
 			});
 		}),
